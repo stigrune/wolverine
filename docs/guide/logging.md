@@ -438,11 +438,43 @@ builder.Services.AddOpenTelemetryTracing(x =>
 ```cs
 builder.Services.AddOpenTelemetry()
     .WithTracing(tracing => { tracing.AddSource("Wolverine"); })
-    .WithMetrics(metrics => { metrics.AddMeter("Wolverine"); })
+    .WithMetrics(metrics => { metrics.AddMeter("Wolverine*"); })
     .UseOtlpExporter();
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/OpenTelemetry/OtelWebApiWolverineMarten/Program.cs#L36-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_enabling_open_telemetry-1' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+### Meter name
+
+The Wolverine `Meter` is named `Wolverine:{ApplicationName}` (for example, `Wolverine:MyService`), not `Wolverine`.
+The `ActivitySource` for traces is still named `Wolverine`, which is why the tracing registration above uses the bare name.
+Because `AddMeter` performs an exact-name match, subscribing to `"Wolverine"` alone captures no metrics.
+
+Use a wildcard so the per-application suffix is captured (requires `OpenTelemetry.Extensions.Hosting` / SDK **1.6 or later**):
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing.AddSource("Wolverine"))
+    .WithMetrics(metrics => metrics.AddMeter("Wolverine*"))
+    .UseOtlpExporter();
+```
+
+On older SDKs that don't support wildcards, register the application-specific name explicitly:
+
+```csharp
+.WithMetrics(metrics => metrics.AddMeter(
+    "Wolverine",
+    $"Wolverine:{builder.Environment.ApplicationName}"))
+```
+
+::: tip Troubleshooting
+If your exporter shows no Wolverine metrics after registration, confirm the exact meter name in the application
+startup logs. `WolverineRuntime` writes a line at boot that looks like:
+
+```
+Exporting Open Telemetry metrics from Wolverine with name "Wolverine:<ApplicationName>", version "<version>"
+```
+:::
 
 ::: tip
 Wolverine 1.7 added the ability to disable Open Telemetry tracing on an endpoint by endpoint basis, and **finally** turned
@@ -577,6 +609,17 @@ public const string TooManySenderFailures = "TooManySenderFailures";
 public const string SagaId = "wolverine.saga.id";
 
 /// <summary>
+/// Activity tag set when an envelope being processed carries a
+/// <see cref="Envelope.ScheduledTime"/> — i.e. it was previously
+/// scheduled for delayed delivery (saga timeout, deferred command,
+/// retry-with-delay, …) rather than dispatched immediately. Useful
+/// for trace queries that want to distinguish "first-time delivery"
+/// from "scheduled re-entry" in saga workflows where timeout
+/// messages re-enter the saga after a wait.
+/// </summary>
+public const string MessageScheduled = "wolverine.message.scheduled";
+
+/// <summary>
 /// Activity tag for the saga type full name when processing a saga message
 /// </summary>
 public const string SagaType = "wolverine.saga.type";
@@ -590,8 +633,72 @@ public const string StreamId = "wolverine.stream.id";
 /// Activity tag for the aggregate type full name when processing an aggregate handler workflow
 /// </summary>
 public const string StreamType = "wolverine.stream.type";
+
+/// <summary>
+/// Span name emitted when a streaming handler is executing via StreamAsync
+/// </summary>
+public const string StreamingExecution = "wolverine.streaming";
+
+/// <summary>
+/// ActivityEvent emitted when the handler phase of a streaming invocation completes
+/// and iteration of the returned sequence is about to begin
+/// </summary>
+public const string StreamingStarted = "wolverine.stream.handler.started";
+
+/// <summary>
+/// ActivityEvent emitted when a streaming handler sequence is fully consumed or cancelled
+/// </summary>
+public const string StreamingCompleted = "wolverine.stream.handler.completed";
+
+/// <summary>
+/// ActivityEvent emitted by the codegen wrapper around the user handler MethodCall
+/// immediately before the handler body runs. Opt-in via
+/// <c>WolverineOptions.Tracking.HandlerExecutionDiagnosticsEnabled</c>.
+/// </summary>
+public const string HandlerStarted = "wolverine.handler.started";
+
+/// <summary>
+/// ActivityEvent emitted by the codegen wrapper around the user handler MethodCall
+/// immediately after the handler body returns successfully. Opt-in via
+/// <c>WolverineOptions.Tracking.HandlerExecutionDiagnosticsEnabled</c>.
+/// </summary>
+public const string HandlerFinished = "wolverine.handler.finished";
+
+/// <summary>
+/// ActivityEvent emitted by the codegen wrapper around the FlushOutgoingMessages
+/// MethodCall immediately before the call. Opt-in via
+/// <c>WolverineOptions.Tracking.OutboxDiagnosticsEnabled</c>.
+/// </summary>
+public const string OutboxFlushing = "wolverine.outbox.flushing";
+
+/// <summary>
+/// ActivityEvent emitted by the codegen wrapper around the FlushOutgoingMessages
+/// MethodCall immediately after the call returns. Opt-in via
+/// <c>WolverineOptions.Tracking.OutboxDiagnosticsEnabled</c>.
+/// </summary>
+public const string OutboxPublished = "wolverine.outbox.published";
+
+/// <summary>
+/// Activity tag (milliseconds): elapsed time from producer <see cref="Envelope.SentAt"/>
+/// to consumer activity start. Opt-in via
+/// <c>WolverineOptions.Tracking.HandlerExecutionDiagnosticsEnabled</c>.
+/// </summary>
+public const string EnvelopeTransportLagMs = "wolverine.envelope.transport_lag_ms";
+
+/// <summary>
+/// Activity tag (milliseconds): elapsed time from worker-queue handoff
+/// (<see cref="Envelope.ReceivedAt"/>) to handler activity start. Opt-in via
+/// <c>WolverineOptions.Tracking.HandlerExecutionDiagnosticsEnabled</c>.
+/// </summary>
+public const string EnvelopeReceiveDwellMs = "wolverine.envelope.receive_dwell_ms";
+
+/// <summary>
+/// Span name emitted around inbound envelope deserialization. Opt-in via
+/// <c>WolverineOptions.Tracking.DeserializationSpanEnabled</c>.
+/// </summary>
+public const string Deserialize = "wolverine.deserialize";
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/Runtime/WolverineTracing.cs#L28-L141' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_open_telemetry_tracing_spans_and_activities' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/Runtime/WolverineTracing.cs#L28-L216' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_open_telemetry_tracing_spans_and_activities' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Opt-in Handler Execution Diagnostics <Badge type="tip" text="5.38" />
